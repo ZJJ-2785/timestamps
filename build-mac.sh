@@ -24,9 +24,18 @@ cp assets/Timestamps.icns "$app/Contents/Resources/"
 cp -R assets/zh-Hans.lproj "$app/Contents/Resources/"
 plutil -lint "$app/Contents/Info.plist"
 
-# Ad hoc signature: Apple silicon runs only signed code. Not notarized, so
-# Gatekeeper asks before the first start (see docs/macos.md).
-codesign --force --sign - "$app"
+# Apple silicon runs only signed code. macOS ties the permissions it gives
+# (Accessibility, Input Monitoring, Screen Recording) to the signature: an
+# ad hoc one names this one build, so after an update they no longer apply
+# though System Settings still shows them on. MAC_SIGN_IDENTITY names a
+# certificate in the keychain (a Developer ID, or a self-signed code signing
+# one, see docs/macos.md) whose permissions carry over to every build signed
+# with it. Not notarized either way, so Gatekeeper asks before the first start.
+identity=${MAC_SIGN_IDENTITY:--}
+if [ "$identity" = - ]; then
+	echo "warning: signing ad hoc; set MAC_SIGN_IDENTITY so permissions survive updates" >&2
+fi
+codesign --force --sign "$identity" "$app"
 codesign --verify --verbose "$app"
 
 ditto -c -k --keepParent "$app" "$zip"

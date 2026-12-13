@@ -6,7 +6,7 @@ package mac
 
 /*
 #cgo CFLAGS: -x objective-c -fobjc-arc
-#cgo LDFLAGS: -framework Cocoa -framework WebKit -framework UserNotifications -framework ApplicationServices -framework CoreGraphics -framework CoreAudio -framework CoreServices -framework ScriptingBridge -framework UniformTypeIdentifiers
+#cgo LDFLAGS: -framework Cocoa -framework WebKit -framework UserNotifications -framework ApplicationServices -framework CoreGraphics -framework CoreAudio -framework CoreServices -framework ScriptingBridge -framework UniformTypeIdentifiers -framework IOKit
 #include "mac.h"
 */
 import "C"
@@ -14,8 +14,10 @@ import "C"
 import (
 	"errors"
 	"image"
+	"log"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 )
 
@@ -110,8 +112,58 @@ type Input struct {
 	Scroll                           int64 // lines scrolled × 120, as a wheel notch on Windows
 }
 
-// CaptureInput starts or stops counting.
-func CaptureInput(on bool) { C.tsCaptureInput(C.bool(on)) }
+var (
+	inputMu       sync.Mutex
+	inputOn       bool // counting is wanted
+	inputWatching bool // waitInputMonitoring runs
+)
+
+// CaptureInput starts or stops counting. Keys are counted only with Input
+// Monitoring (or Accessibility): without it, macOS is asked to list
+// Timestamps there, mouse use is counted meanwhile, and counting restarts
+// with keys as soon as the permission is given.
+func CaptureInput(on bool) {
+	inputMu.Lock()
+	defer inputMu.Unlock()
+	inputOn = on
+	C.tsCaptureInput(C.bool(on))
+	if on && !inputWatching && !InputMonitoringAllowed() {
+		inputWatching = true
+		log.Println("input: Input Monitoring is not allowed, so keys are not counted (System Settings → Privacy & Security → Input Monitoring)")
+		C.tsRequestInputMonitoring()
+		go waitInputMonitoring()
+	}
+}
+
+// waitInputMonitoring restarts counting once Input Monitoring is allowed.
+func waitInputMonitoring() {
+	for {
+		time.Sleep(3 * time.Second)
+		allowed := InputMonitoringAllowed()
+		inputMu.Lock()
+		if !inputOn || allowed {
+			inputWatching = false
+			if inputOn {
+				C.tsCaptureInput(true) // a new tap, which sees keys
+				log.Println("input: Input Monitoring allowed, counting keys")
+			}
+			inputMu.Unlock()
+			return
+		}
+		inputMu.Unlock()
+	}
+}
+
+// InputMonitoringAllowed reports whether key presses can be counted
+// (System Settings → Privacy & Security → Input Monitoring).
+func InputMonitoringAllowed() bool { return bool(C.tsInputMonitoringAllowed()) }
+
+// RequestInputMonitoring lists Timestamps under Input Monitoring (with the
+// system prompt, the first time) and opens that list.
+func RequestInputMonitoring() {
+	C.tsRequestInputMonitoring()
+	openPane("Privacy_ListenEvent")
+}
 
 // TakeInput returns the totals, and the presses per Mac key code, since it
 // last did.

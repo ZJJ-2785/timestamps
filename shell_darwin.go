@@ -29,6 +29,7 @@ const loginLabel = "io.github.zjj2785.timestamps"
 const (
 	cmdAllowAccessibility = 100 + iota
 	cmdAllowScreen
+	cmdAllowInput
 )
 
 // Labels of the application menu.
@@ -40,7 +41,7 @@ var platformText = map[string]map[string]string{
 	"en": {
 		"exit": "Quit Timestamps", "stillRunning": "Timestamps keeps tracking from the menu bar. Choose Quit Timestamps from its menu to stop.",
 		"stopwatchStarted":   "Stopwatch started. Stop it from the menu bar or the app.",
-		"allowAccessibility": "Allow Accessibility Access…", "allowScreen": "Allow Screen Recording…",
+		"allowAccessibility": "Allow Accessibility Access…", "allowScreen": "Allow Screen Recording…", "allowInput": "Allow Input Monitoring…",
 		"axTitle": "Let Timestamps read window titles",
 		"axText": "To record window titles and the documents you work on, Timestamps needs Accessibility access. Without it, only app names are recorded.\n\n" +
 			"Everything stays on this Mac. You can change this any time in System Settings → Privacy & Security → Accessibility.",
@@ -54,7 +55,7 @@ var platformText = map[string]map[string]string{
 	"zh": {
 		"exit": "退出 Timestamps", "stillRunning": "Timestamps 仍在菜单栏中跟踪。从其菜单中选择“退出 Timestamps”即可停止。",
 		"stopwatchStarted":   "秒表已开始。可从菜单栏或应用中停止。",
-		"allowAccessibility": "允许辅助功能访问…", "allowScreen": "允许屏幕录制…",
+		"allowAccessibility": "允许辅助功能访问…", "allowScreen": "允许屏幕录制…", "allowInput": "允许输入监控…",
 		"axTitle": "允许 Timestamps 读取窗口标题",
 		"axText": "要记录窗口标题和您正在处理的文档，Timestamps 需要“辅助功能”权限。没有它，只会记录应用名称。\n\n" +
 			"所有数据都保留在这台 Mac 上。您可以随时在“系统设置 → 隐私与安全性 → 辅助功能”中更改。",
@@ -140,6 +141,9 @@ func (a *App) macMenu() []menuItem {
 	if a.t.Settings().ShotsOn && !mac.ScreenCaptureAllowed() {
 		items = append(items, menuItem{ID: cmdAllowScreen, Text: a.Text("allowScreen")})
 	}
+	if a.t.Settings().TrackInput && !mac.InputMonitoringAllowed() {
+		items = append(items, menuItem{ID: cmdAllowInput, Text: a.Text("allowInput")})
+	}
 	if len(items) > 0 {
 		items = append(items, menuItem{Separator: true})
 	}
@@ -152,6 +156,8 @@ func (a *App) macCommand(id int) {
 		mac.RequestAccessibility()
 	case cmdAllowScreen:
 		mac.RequestScreenCapture()
+	case cmdAllowInput:
+		mac.RequestInputMonitoring()
 	default:
 		a.command(id)
 	}
@@ -252,6 +258,9 @@ func (a *App) ApplySettings(old, cur store.Settings) {
 	}
 	if cur.ShotsOn && !old.ShotsOn && !mac.ScreenCaptureAllowed() {
 		mac.RequestScreenCapture()
+	}
+	if cur.TrackInput && !old.TrackInput && !mac.InputMonitoringAllowed() {
+		mac.RequestInputMonitoring()
 	}
 }
 

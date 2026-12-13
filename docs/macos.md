@@ -32,10 +32,33 @@ the top of its menu.
 | **Screen Recording** | Screenshots; window titles as a fallback | No screenshots. macOS applies it after Timestamps restarts |
 | **Automation** (asked per browser) | The address of the current tab in Safari, Chrome, Edge, Brave, Arc, Vivaldi and Opera | No websites from that browser, unless the extension is installed |
 | Notifications | Away prompts, stopwatch and countdown alerts | No banners |
-| **Input Monitoring** (only if *Count keyboard and mouse use* is on) | Counting keys, clicks, mouse distance and scrolling | No counts. Applies after switching the setting off and on |
+| **Input Monitoring** (only if *Count keyboard and mouse use* is on) | Counting keys | Clicks, mouse distance and scrolling are still counted, keys are not. Applies at once |
 
-They are in *System Settings → Privacy & Security*. A rebuilt or updated app
-is a new app to macOS, so it may have to be allowed again.
+They are in *System Settings → Privacy & Security*; missing Input Monitoring
+is listed at the top of the menu too.
+
+An app signed ad hoc (the default build) is a new app to macOS after every
+update: its permissions stop applying, though System Settings may still show
+them switched on. Then select Timestamps in each list, remove it with **–**,
+add it again with **+** and switch it on (or run `tccutil reset All
+io.github.zjj2785.timestamps` and allow them again).
+
+### Keeping permissions across updates
+
+Sign with a certificate instead: macOS then recognises every build signed
+with it as the same app. Any code signing certificate works, including a
+self-signed one: in *Keychain Access → Certificate Assistant → Create a
+Certificate…*, choose *Identity type: Self Signed Root* and *Certificate
+type: Code Signing*. Then build with its name:
+
+```bash
+MAC_SIGN_IDENTITY="Timestamps Signing" sh ./build-mac.sh
+```
+
+For releases built on GitHub, export the certificate with its private key
+as a `.p12` and add it (`base64 -i cert.p12 | pbcopy`) as the `MAC_CERT_P12`
+repository secret, with its password as `MAC_CERT_PASSWORD`. The first build
+signed this way still has to be allowed once; later ones keep it.
 
 ## Differences from Windows
 

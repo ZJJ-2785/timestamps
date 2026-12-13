@@ -39,6 +39,8 @@ void tsTakeInput(TSInput *in);
 bool tsAccessibilityTrusted(bool prompt);
 bool tsScreenCaptureAllowed(void);
 void tsRequestScreenCapture(void);
+bool tsInputMonitoringAllowed(void);
+void tsRequestInputMonitoring(void);
 void tsOpenPrivacyPane(const char *pane);
 char *tsSpotlightPath(const char *name);
 void *tsCapture(double x, double y, bool atPoint, bool all, int *w, int *h);

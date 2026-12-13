@@ -24,6 +24,30 @@ jobs:
       - name: Test
         run: go test ./...
 
+      # With the MAC_CERT_P12 secret (a base64 .p12 of a code signing
+      # certificate) and MAC_CERT_PASSWORD, the app is signed with it so
+      # macOS keeps its permissions across updates; else ad hoc.
+      - name: Signing certificate
+        env:
+          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+        run: |
+          if [ -z "$MAC_CERT_P12" ]; then echo "No MAC_CERT_P12 secret: signing ad hoc"; exit 0; fi
+          kc="$RUNNER_TEMP/signing.keychain-db"
+          kcpass=$(uuidgen)
+          security create-keychain -p "$kcpass" "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p "$kcpass" "$kc"
+          printf '%s' "$MAC_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$MAC_CERT_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$kcpass" "$kc" > /dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          # The SHA-1 of the identity: a self-signed one is not "valid" (-v) but signs fine.
+          id=$(security find-identity -p codesigning "$kc" | awk '/^ *[0-9]+\)/ {print $2; exit}')
+          if [ -z "$id" ]; then echo "No code signing identity in MAC_CERT_P12" >&2; exit 1; fi
+          echo "MAC_SIGN_IDENTITY=$id" >> "$GITHUB_ENV"
+
       - name: Build Timestamps.app
         run: sh ./build-mac.sh
 

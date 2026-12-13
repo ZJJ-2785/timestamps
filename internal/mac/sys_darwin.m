@@ -7,6 +7,7 @@
 #import <CoreServices/CoreServices.h>
 #import <ScriptingBridge/ScriptingBridge.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
+#import <IOKit/hidsystem/IOHIDLib.h>
 #include <dlfcn.h>
 #include <math.h>
 #include <stdatomic.h>
@@ -273,8 +274,11 @@ char *tsBrowserURL(int pid, int dialect, bool *incognito) {
 
 // ---- keyboard and mouse use -----------------------------------------------
 
+// The tap and its state live on the main thread, where inputEvent runs too.
 static CFMachPortRef inputTap;
-static bool inputWanted; // main thread only, where inputEvent runs too
+static CFRunLoopSourceRef inputSource;
+static bool inputWanted;
+static bool inputTapKeys; // the tap was made with Input Monitoring, so it sees keys
 static _Atomic int64_t inputKeys, inputLeft, inputRight, inputMiddle, inputOther, inputMove, inputScroll;
 static _Atomic int32_t inputKeyCounts[128];
 
@@ -337,22 +341,57 @@ static CGEventRef inputEvent(CGEventTapProxy proxy, CGEventType type, CGEventRef
 	return e;
 }
 
-void tsCaptureInput(bool on) {
-	if (on && inputTap == NULL) {
-		CGEventMask mask = CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventFlagsChanged) | CGEventMaskBit(kCGEventLeftMouseDown) | CGEventMaskBit(kCGEventRightMouseDown) |
-			CGEventMaskBit(kCGEventOtherMouseDown) | CGEventMaskBit(kCGEventMouseMoved) | CGEventMaskBit(kCGEventLeftMouseDragged) |
-			CGEventMaskBit(kCGEventRightMouseDragged) | CGEventMaskBit(kCGEventOtherMouseDragged) | CGEventMaskBit(kCGEventScrollWheel);
-		// shortcut: without Input Monitoring this fails and macOS asks for it; once allowed, switching it off and on (or a restart) starts it.
-		inputTap = CGEventTapCreate(kCGSessionEventTap, kCGTailAppendEventTap, kCGEventTapOptionListenOnly, mask, inputEvent, NULL);
-		if (inputTap == NULL) return;
-		CFRunLoopSourceRef src = CFMachPortCreateRunLoopSource(NULL, inputTap, 0);
-		CFRunLoopAddSource(CFRunLoopGetMain(), src, kCFRunLoopCommonModes);
-		CFRelease(src);
-	}
+// tsInputMonitoringAllowed reports whether a listening tap gets key presses:
+// Input Monitoring, or Accessibility, is allowed. Without either, macOS still
+// makes the tap but passes it mouse events only. IOHIDCheckAccess asks TCC
+// each time, so a permission given while running shows at once.
+bool tsInputMonitoringAllowed(void) {
+	return IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted || AXIsProcessTrusted();
+}
+
+// tsRequestInputMonitoring adds Timestamps to the Input Monitoring list and,
+// the first time only, shows the system prompt.
+void tsRequestInputMonitoring(void) { IOHIDRequestAccess(kIOHIDRequestTypeListenEvent); }
+
+static void inputStop(void) {
 	if (inputTap == NULL) return;
+	CGEventTapEnable(inputTap, false);
+	CFRunLoopRemoveSource(CFRunLoopGetMain(), inputSource, kCFRunLoopCommonModes);
+	CFRelease(inputSource);
+	inputSource = NULL;
+	CFMachPortInvalidate(inputTap);
+	CFRelease(inputTap);
+	inputTap = NULL;
+}
+
+// inputStart enables the tap, first making a new one when the old one was
+// made without Input Monitoring and the permission is there now: macOS
+// decides what a tap may see when it is made.
+static void inputStart(void) {
+	bool keys = tsInputMonitoringAllowed();
+	if (inputTap != NULL && (inputTapKeys || !keys)) {
+		CGEventTapEnable(inputTap, true);
+		return;
+	}
+	inputStop();
+	CGEventMask mask = CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventFlagsChanged) | CGEventMaskBit(kCGEventLeftMouseDown) | CGEventMaskBit(kCGEventRightMouseDown) |
+		CGEventMaskBit(kCGEventOtherMouseDown) | CGEventMaskBit(kCGEventMouseMoved) | CGEventMaskBit(kCGEventLeftMouseDragged) |
+		CGEventMaskBit(kCGEventRightMouseDragged) | CGEventMaskBit(kCGEventOtherMouseDragged) | CGEventMaskBit(kCGEventScrollWheel);
+	inputTap = CGEventTapCreate(kCGSessionEventTap, kCGTailAppendEventTap, kCGEventTapOptionListenOnly, mask, inputEvent, NULL);
+	if (inputTap == NULL) return;
+	inputTapKeys = keys;
+	inputSource = CFMachPortCreateRunLoopSource(NULL, inputTap, 0);
+	CFRunLoopAddSource(CFRunLoopGetMain(), inputSource, kCFRunLoopCommonModes);
+	CGEventTapEnable(inputTap, true);
+}
+
+// tsCaptureInput starts or stops counting. Starting again after Input
+// Monitoring was allowed makes a tap that sees keys.
+void tsCaptureInput(bool on) {
 	dispatch_async(dispatch_get_main_queue(), ^{
 		inputWanted = on;
-		CGEventTapEnable(inputTap, on);
+		if (on) inputStart();
+		else if (inputTap != NULL) CGEventTapEnable(inputTap, false);
 	});
 }
 
